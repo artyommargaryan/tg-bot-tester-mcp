@@ -1,0 +1,62 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.artyommargaryan/tg-bot-tester-mcp",
+  "title": "Unofficial Telegram Bot Tester",
+  "description": "Test your Telegram bots end to end from an AI agent, acting as a real Telegram user.",
+  "repository": {
+    "url": "https://github.com/artyommargaryan/tg-bot-tester-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "tg-bot-tester-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "TG_API_ID",
+          "description": "Your own API ID from my.telegram.org (API development tools)",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "TG_API_HASH",
+          "description": "Your own API hash from my.telegram.org (API development tools)",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "TG_ALLOWED_BOTS",
+          "description": "Comma-separated usernames of the bots the server may talk to, e.g. @my_test_bot",
+          "isRequired": true
+        },
+        {
+          "name": "TG_SESSION_PATH",
+          "description": "Session file created by `tg-bot-tester-mcp login` (default ~/.config/tg-bot-tester-mcp/tester.session)",
+          "format": "filepath"
+        },
+        {
+          "name": "TG_DEFAULT_TIMEOUT",
+          "description": "Seconds to wait for a bot reply (max 60)",
+          "default": "10"
+        },
+        {
+          "name": "TG_TEST_DC",
+          "description": "Use Telegram's test servers",
+          "choices": ["true", "false"],
+          "default": "false"
+        },
+        {
+          "name": "TG_UPLOAD_DIRS",
+          "description": "Comma-separated folders send_file may upload from, besides the working directory"
+        }
+      ]
+    }
+  ]
+}
