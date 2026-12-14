@@ -877,7 +877,7 @@ dev = [
 requires-dist = [
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "python-dotenv", specifier = ">=1.0" },
-    { name = "telethon", specifier = ">=1.40,<2" },
+    { name = "telethon", specifier = ">=1.46,<2" },
 ]
 
 [package.metadata.requires-dev]
