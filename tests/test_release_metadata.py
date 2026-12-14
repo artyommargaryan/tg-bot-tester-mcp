@@ -65,3 +65,8 @@ def test_readme_says_not_affiliated():
 def test_gitignore_covers_secrets():
     lines = {line.strip() for line in (ROOT / ".gitignore").read_text().splitlines()}
     assert {".env", "*.session", "*.session-journal"} <= lines
+
+
+def test_workflow_actions_pinned_by_sha():
+    uses = re.findall(r"uses:\s*(\S+)", (ROOT / ".github" / "workflows" / "tests.yml").read_text())
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) for u in uses), uses

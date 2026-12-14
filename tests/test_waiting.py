@@ -145,3 +145,37 @@ async def test_new_message_after_its_edit_is_not_duplicated():
     col.add_new(make_message(12, "Done", edit_date=DEFAULT_DATE))
     res = col.snapshot(1, count_edits=True)
     assert ids(res.replies) == [12] and res.edited == []
+
+
+def service_message(id: int):
+    from telethon.tl import types
+
+    from tests.factories import BOT_ID
+
+    return types.MessageService(
+        id=id, peer_id=types.PeerUser(BOT_ID), date=DEFAULT_DATE, action=types.MessageActionPinMessage(), out=False
+    )
+
+
+async def test_service_messages_ignored():
+    col = ReplyCollector(10, quiet=QUIET)
+    col.add_new(service_message(11))
+    col.add_edit(service_message(12))
+    res = col.snapshot(1, count_edits=True)
+    assert res.replies == [] and res.edited == [] and res.timed_out is True
+
+
+async def test_next_activity_wakes_on_new_message():
+    col = ReplyCollector(10, quiet=QUIET)
+    version = col.version
+    emit_later(col, 0.02, make_message(11))
+    start = time.monotonic()
+    await col.next_activity(version, 1.0)
+    assert time.monotonic() - start < 0.5 and col.version != version
+
+
+async def test_next_activity_returns_at_timeout():
+    col = ReplyCollector(10, quiet=QUIET)
+    start = time.monotonic()
+    await col.next_activity(col.version, 0.1)
+    assert 0.1 <= time.monotonic() - start < 0.3

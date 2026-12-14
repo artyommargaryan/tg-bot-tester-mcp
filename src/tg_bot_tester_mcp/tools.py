@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -9,11 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from telethon import errors
+from telethon.tl import types
 from telethon.tl.functions.messages import DeleteHistoryRequest, GetBotCallbackAnswerRequest
 from telethon.tl.functions.users import GetFullUserRequest
 
 from .buttons import find_button, latest_with_buttons
-from .client import Chat, TelegramSession, not_logged_in
+from .client import HISTORY_SWEEP_LIMIT, Chat, TelegramSession, not_logged_in
 from .errors import ToolFailure
 from .guards import check_range, clamp_timeout, resolve_upload_path
 from .serialize import button_rows, button_type, serialize_message
@@ -36,18 +38,20 @@ async def guarded(
         return await make_call()
     except ToolFailure as exc:
         return exc.to_dict()
-    except errors.FloodWaitError as exc:
+    except errors.FloodError as exc:  # FloodWait, FloodPremiumWait, FloodTestPhoneWait, SlowModeWait
+        seconds = getattr(exc, "seconds", None)
         return ToolFailure(
             "flood_wait",
-            f"Telegram asks to wait {exc.seconds} s before the next request. Not retried automatically.",
-            seconds=exc.seconds,
+            f"Telegram rate limit ({type(exc).__name__}): wait {seconds} s before the next request. "
+            "Not retried automatically.",
+            seconds=seconds,
         ).to_dict()
-    except errors.UnauthorizedError:
+    except (errors.UnauthorizedError, errors.AuthKeyError):
         if on_logged_out is not None:
             await on_logged_out()
         return not_logged_in("Telegram rejected the session.").to_dict()
     except errors.RPCError as exc:
-        return ToolFailure("telegram_error", f"{type(exc).__name__}: {exc.message}").to_dict()
+        return ToolFailure("telegram_error", f"{type(exc).__name__}: {exc}").to_dict()
     except (ConnectionError, OSError, TimeoutError) as exc:
         return ToolFailure("network_error", f"Network problem talking to Telegram ({type(exc).__name__}).").to_dict()
     except Exception as exc:  # noqa: BLE001 - the contract is: never a stack trace to the caller
@@ -71,14 +75,21 @@ async def _send_and_collect(
     wait: bool,
     timeout: float | None,
     expect_count: int,
+    count_edits: bool = False,
 ) -> dict[str, Any]:
     async with tg.listen(chat) as collector:
         sent = await send()
         collector.after_id = sent.id
         if not wait:
-            return {"sent_id": sent.id, "replies": [], "timed_out": False}
-        res = await tg.collect(chat, collector, expect_count=expect_count, timeout=_timeout(tg, timeout))
-    return {"sent_id": sent.id, **_replies(res)}
+            res = collector.snapshot(0)
+        else:
+            res = await tg.collect(
+                chat, collector, expect_count=expect_count, timeout=_timeout(tg, timeout), count_edits=count_edits
+            )
+    out = {"sent_id": sent.id, **_replies(res)}
+    if count_edits:
+        out["edited"] = [serialize_message(m) for m in res.edited]
+    return out
 
 
 async def send_message(
@@ -199,7 +210,8 @@ async def click_button(
             return {**result, "query": button.type.query}
         if kind == "reply":
             sent_reply = await _send_and_collect(
-                tg, chat, lambda: tg.send_text(chat, button.text), wait=wait, timeout=timeout, expect_count=1
+                tg, chat, lambda: tg.send_text(chat, button.text),
+                wait=wait, timeout=timeout, expect_count=1, count_edits=True,
             )
             return {**result, "clicked": True, **sent_reply}
         if kind == "callback" and not button.type.requires_password:
@@ -214,20 +226,24 @@ async def click_button(
 async def _press_callback(
     tg: TelegramSession, chat: Chat, msg: Any, button: Any, *, wait: bool, timeout: float | None
 ) -> dict[str, Any]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _timeout(tg, timeout)
     newest = await chat.client.get_messages(chat.entity, limit=1)
     after_id = max([msg.id, *(m.id for m in newest or [])])
     async with tg.listen(chat, after_id=after_id) as collector:
         await tg.throttle()
+        request = GetBotCallbackAnswerRequest(peer=chat.entity, msg_id=msg.id, data=button.type.data)
         try:
-            answer = await chat.client(
-                GetBotCallbackAnswerRequest(peer=chat.entity, msg_id=msg.id, data=button.type.data)
-            )
+            answer = await asyncio.wait_for(chat.client(request), max(0.0, deadline - loop.time()))
             callback_answer = {"text": answer.message, "alert": bool(answer.alert), "url": answer.url}
-        except errors.BotResponseTimeoutError:
-            callback_answer = None
+        except (errors.BotResponseTimeoutError, TimeoutError):
+            answer, callback_answer = None, None
+        # A toast, alert or URL is already the bot's response: then only wait out the quiet period.
+        answered = answer is not None and bool(answer.message or answer.url or answer.alert)
         if wait:
             res = await tg.collect(
-                chat, collector, expect_count=1, timeout=_timeout(tg, timeout), count_edits=True
+                chat, collector, expect_count=0 if answered else 1,
+                timeout=max(0.0, deadline - loop.time()), count_edits=True,
             )
         else:
             res = collector.snapshot(0, count_edits=True)
@@ -240,20 +256,23 @@ async def _press_callback(
     }
 
 
+def _compile(regex: str) -> re.Pattern[str]:
+    try:
+        return re.compile(regex, re.S)
+    except re.error as exc:
+        raise ToolFailure("invalid_argument", f"regex {regex!r} is invalid: {exc}") from None
+
+
 def check_reply(
     msg: Any, contains: str | None, regex: str | None, has_buttons: bool | None
 ) -> tuple[bool, str]:
     """Check a bot message's plain text (no Markdown) and buttons against the conditions."""
-    text = msg.message or ""
+    text = getattr(msg, "message", None) or ""
     failed: list[str] = []
     if contains is not None and contains not in text:
         failed.append(f"text does not contain {contains!r}")
     if regex is not None:
-        try:
-            pattern = re.compile(regex, re.S)
-        except re.error as exc:
-            raise ToolFailure("invalid_argument", f"regex {regex!r} is invalid: {exc}") from None
-        if not pattern.search(text):
+        if not _compile(regex).search(text):
             failed.append(f"text does not match /{regex}/")
     if has_buttons is not None:
         present = bool(button_rows(msg.reply_markup))
@@ -273,23 +292,63 @@ async def assert_reply(
     after_id: int | None = None,
     timeout: float | None = None,
 ) -> dict[str, Any]:
+    if regex is not None:
+        _compile(regex)  # an invalid pattern fails now, not after the wait
     async with tg.chat(bot) as chat:
         if after_id is not None:
-            res = await _wait_after(tg, chat, after_id, timeout=timeout, expect_count=1)
-            if not res.replies:
-                return {
-                    "passed": False,
-                    "reason": f"no bot reply after message {after_id} within {_timeout(tg, timeout):g} s",
-                    "matched_message": None,
-                }
-            msg = res.replies[-1]
-        else:
-            recent = await chat.client.get_messages(chat.entity, limit=RECENT_FOR_BUTTONS)
-            msg = next((m for m in recent or [] if not m.out), None)
-            if msg is None:
-                return {"passed": False, "reason": "no bot message in the chat", "matched_message": None}
+            return await _assert_eventually(tg, chat, after_id, timeout, contains, regex, has_buttons)
+        recent = await chat.client.get_messages(chat.entity, limit=RECENT_FOR_BUTTONS)
+        msg = next((m for m in recent or [] if not m.out and not isinstance(m, types.MessageService)), None)
+        if msg is None:
+            return {"passed": False, "reason": "no bot message in the chat", "matched_message": None}
     passed, reason = check_reply(msg, contains, regex, has_buttons)
     return {"passed": passed, "reason": reason, "matched_message": serialize_message(msg)}
+
+
+async def _assert_eventually(
+    tg: TelegramSession,
+    chat: Chat,
+    after_id: int,
+    timeout: float | None,
+    contains: str | None,
+    regex: str | None,
+    has_buttons: bool | None,
+) -> dict[str, Any]:
+    """Re-check the newest reply after every new message or edit until it passes or time runs out,
+    so a "Loading…" placeholder that is edited into the answer later still passes."""
+    loop = asyncio.get_running_loop()
+    wait_s = _timeout(tg, timeout)
+    deadline = loop.time() + wait_s
+
+    async def sweep_history() -> None:
+        for msg in await chat.client.get_messages(chat.entity, min_id=after_id, limit=HISTORY_SWEEP_LIMIT) or []:
+            collector.add_new(msg)
+
+    async with tg.listen(chat, after_id=after_id) as collector:
+        await sweep_history()
+        swept_at_end = False
+        while True:
+            version = collector.version
+            replies = collector.snapshot(1).replies
+            if replies and check_reply(replies[-1], contains, regex, has_buttons)[0]:
+                break
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                if swept_at_end:
+                    break
+                swept_at_end = True  # one last look for replies whose update events were missed
+                await sweep_history()
+                continue
+            await collector.next_activity(version, remaining)
+        replies = collector.snapshot(1).replies
+    if not replies:
+        return {
+            "passed": False,
+            "reason": f"no bot reply after message {after_id} within {wait_s:g} s",
+            "matched_message": None,
+        }
+    passed, reason = check_reply(replies[-1], contains, regex, has_buttons)
+    return {"passed": passed, "reason": reason, "matched_message": serialize_message(replies[-1])}
 
 
 async def get_bot_info(tg: TelegramSession, bot: str) -> dict[str, Any]:

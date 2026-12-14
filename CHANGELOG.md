@@ -22,7 +22,12 @@ First release of the Unofficial Telegram Bot Tester.
   stack trace.
 - Safety defaults: a required allow-list of bot usernames (bots only, no wildcards), 0.5 s
   between outgoing messages, no automatic flood-wait retries, contact and location buttons
-  refused, `.env` and session files never uploaded.
+  refused, `.env`-style and session files never uploaded, the home folder or `/` never an upload
+  root, and the session file owner-only from the moment it is created.
+- `assert_reply` with `after_id` re-checks on every new message or edit until the conditions hold
+  or the timeout ends, so placeholders edited into the answer later still pass.
+- A lock file per session: a second process using the same session file gets `session_in_use`.
+- Service messages (pins and the like) are marked and never count as replies.
 - Support for Telegram's test servers (`TG_TEST_DC=true`).
 - `server.json` for the MCP Registry.
 

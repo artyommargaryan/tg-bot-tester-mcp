@@ -11,7 +11,7 @@ from telethon import events
 from telethon.helpers import TotalList
 from telethon.tl import functions, types
 
-from tests.factories import BOT_ID, make_message
+from tests.factories import BOT_ID, DEFAULT_DATE, make_message
 
 
 class FakeClient:
@@ -41,6 +41,15 @@ class FakeClient:
 
     def add_history(self, text: str = "", *, out: bool = False, **kw) -> Any:
         msg = make_message(self.next_id(), text, out=out, **kw)
+        self.history.append(msg)
+        return msg
+
+    def add_service(self, action: Any = None) -> Any:
+        """A service message (e.g. "pinned a message") from the bot's side, as Telegram adds them."""
+        msg = types.MessageService(
+            id=self.next_id(), peer_id=types.PeerUser(BOT_ID), date=DEFAULT_DATE,
+            action=action or types.MessageActionPinMessage(), out=False,
+        )
         self.history.append(msg)
         return msg
 
