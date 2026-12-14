@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from telethon import TelegramClient, errors, events
@@ -16,6 +18,15 @@ from .config import Config
 from .errors import ToolFailure
 from .guards import check_allowed, normalize_username
 from .waiting import DEFAULT_QUIET, Collected, ReplyCollector
+
+try:  # POSIX
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+try:  # Windows
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +57,50 @@ def not_logged_in(detail: str) -> ToolFailure:
     )
 
 
+class SessionLock:
+    """An exclusive lock on `<session>.lock`, so two processes never share one session file.
+
+    Telethon's SQLite session keeps a write transaction open between commits; a second process
+    on the same file stalls and then fails with "database is locked". Refuse it clearly instead.
+    """
+
+    def __init__(self, session_path: Path) -> None:
+        self.session_path = session_path
+        self.path = session_path.with_name(session_path.name + ".lock")
+        self._fd: int | None = None
+
+    def acquire(self) -> None:
+        if self._fd is not None:
+            return
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            elif msvcrt is not None:  # pragma: no cover - Windows
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            os.close(fd)
+            raise ToolFailure(
+                "session_in_use",
+                f"Another tg-bot-tester-mcp process (a server or a login) is using the session "
+                f"{self.session_path}. Close it, or give this one its own TG_SESSION_PATH and log in for it.",
+            ) from None
+        self._fd = fd
+
+    def release(self) -> None:
+        if self._fd is None:
+            return
+        fd, self._fd = self._fd, None
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            elif msvcrt is not None:  # pragma: no cover - Windows
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        finally:
+            os.close(fd)
+
+
 @dataclass
 class Chat:
     client: Any
@@ -68,6 +123,7 @@ class TelegramSession:
         self.quiet = quiet
         self.connect_timeout = connect_timeout
         self._factory = client_factory
+        self._session_lock = SessionLock(cfg.session_path)
         self._client: Any = None
         self._client_lock = asyncio.Lock()
         self._send_lock = asyncio.Lock()
@@ -88,16 +144,21 @@ class TelegramSession:
             if self._client is None:
                 if not self.cfg.session_path.exists():
                     raise not_logged_in("No Telegram session file yet.")
-                client = self._factory(self.cfg)
+                self._session_lock.acquire()
                 try:
-                    await self._connect(client)
-                    authorized = await client.is_user_authorized()
+                    client = self._factory(self.cfg)
+                    try:
+                        await self._connect(client)
+                        authorized = await client.is_user_authorized()
+                    except BaseException:
+                        await _quiet_disconnect(client)
+                        raise
+                    if not authorized:
+                        await _quiet_disconnect(client)
+                        raise not_logged_in("The Telegram session has expired or was revoked.")
                 except BaseException:
-                    await _quiet_disconnect(client)
+                    self._session_lock.release()
                     raise
-                if not authorized:
-                    await _quiet_disconnect(client)
-                    raise not_logged_in("The Telegram session has expired or was revoked.")
                 self._client = client
             elif not self._client.is_connected():
                 await self._connect(self._client)
@@ -110,6 +171,7 @@ class TelegramSession:
             self._entities.clear()
         if client is not None:
             await _quiet_disconnect(client)
+        self._session_lock.release()
 
     def lock(self, bot: str) -> asyncio.Lock:
         return self._locks.setdefault(normalize_username(bot), asyncio.Lock())

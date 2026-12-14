@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC
 from typing import Any
 
@@ -57,7 +58,7 @@ def serialize_buttons(markup: Any) -> list[list[dict[str, Any]]]:
 
 
 def _media_type(msg: Any) -> str | None:
-    media = msg.media
+    media = getattr(msg, "media", None)
     if media is None or isinstance(media, (types.MessageMediaEmpty, types.MessageMediaWebPage)):
         return None
     checks = [
@@ -87,18 +88,21 @@ def _media(msg: Any) -> dict[str, Any] | None:
 
 
 def serialize_message(msg: Any) -> dict[str, Any]:
-    text = markdown.unparse(msg.message or "", msg.entities or [])
+    text = markdown.unparse(getattr(msg, "message", None) or "", getattr(msg, "entities", None) or [])
     out: dict[str, Any] = {
         "id": msg.id,
         "date": msg.date.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if msg.date else None,
         "from_bot": not msg.out,
         "text": text[:MAX_TEXT_LEN],
-        "buttons": serialize_buttons(msg.reply_markup),
-        "reply_keyboard": isinstance(msg.reply_markup, types.ReplyKeyboardMarkup),
+        "buttons": serialize_buttons(getattr(msg, "reply_markup", None)),
+        "reply_keyboard": isinstance(getattr(msg, "reply_markup", None), types.ReplyKeyboardMarkup),
         "media": _media(msg),
-        "edited": msg.edit_date is not None,
+        "edited": getattr(msg, "edit_date", None) is not None,
         "reply_to_id": msg.reply_to_msg_id,
     }
     if len(text) > MAX_TEXT_LEN:
         out["truncated"] = True
+    if isinstance(msg, types.MessageService):  # e.g. "pinned a message"; never a reply
+        action = type(msg.action).__name__.removeprefix("MessageAction")
+        out["service"] = re.sub(r"(?<!^)(?=[A-Z])", "_", action).lower()
     return out

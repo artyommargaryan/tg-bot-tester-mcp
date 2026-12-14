@@ -52,6 +52,8 @@ async def send_message(
     With wait=true (default), returns the bot's replies after the sent message: it returns once
     expect_count replies (default 1, max 20) have arrived and 1.5 s pass with nothing new, or at
     timeout (default TG_DEFAULT_TIMEOUT, max 60 s). Returns sent_id, replies[], timed_out.
+    If the bot later edits a placeholder such as "Loading…", use assert_reply with after_id=sent_id:
+    it keeps checking until the condition holds.
     """
     return await _run(lambda tg: tools.send_message(tg, bot, text, wait, timeout, expect_count))
 
@@ -70,7 +72,8 @@ async def click_button(
     latest message with buttons).
 
     Callback buttons are pressed and report the bot's toast/alert in callback_answer, plus new
-    replies[] and edited[] messages. Reply-keyboard buttons send their label as text. URL and
+    replies[] and edited[] messages (a toast alone also counts as the bot's response). Reply-keyboard
+    buttons send their label as text and report replies[] and edited[] too. URL and
     web-app buttons return the url, switch-inline buttons the query, without pressing (clicked:
     false). Contact and location buttons are refused.
     """
@@ -88,8 +91,9 @@ async def send_file(
 ) -> dict[str, Any]:
     """Upload a local file to the bot (as a document, or as a photo with as_photo=true).
 
-    path must be inside the working directory or a folder in TG_UPLOAD_DIRS; .env and session
-    files are never uploaded. Returns sent_id, replies[], timed_out like send_message.
+    path must be inside the working directory (unless that is the home folder or /) or a folder in
+    TG_UPLOAD_DIRS; .env-style and session files are never uploaded. Returns sent_id, replies[],
+    timed_out like send_message.
     """
     return await _run(lambda tg: tools.send_file(tg, bot, path, caption, as_photo, wait, timeout))
 
@@ -122,9 +126,14 @@ async def assert_reply(
     after_id: int | None = None,
     timeout: float | None = None,
 ) -> dict[str, Any]:
-    """Check the newest bot reply (after after_id, waiting up to timeout; or the newest bot
-    message in the chat). contains is a case-sensitive substring and regex a Python regex, both
-    on the plain text. Never fails as an error: returns passed, reason, matched_message."""
+    """Check the newest bot reply against the conditions.
+
+    With after_id: re-checks the newest reply after it on every new message or edit, and passes as
+    soon as the conditions hold, or fails at timeout (so a placeholder edited into the answer later
+    still passes). Without after_id: checks the newest bot message in the chat once. contains is a
+    case-sensitive substring and regex a Python regex, both on the plain text. Service messages
+    (pins and the like) are skipped. Never fails as an error: returns passed, reason, matched_message.
+    """
     return await _run(lambda tg: tools.assert_reply(tg, bot, contains, regex, has_buttons, after_id, timeout))
 
 

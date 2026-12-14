@@ -10,6 +10,8 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
+from telethon.tl import types
+
 DEFAULT_QUIET = 1.5
 
 
@@ -28,20 +30,32 @@ class ReplyCollector:
         self._edited: dict[int, Any] = {}
         self._activity = asyncio.Event()
         self._last_activity: float | None = None
+        self.version = 0  # bumped on every new message or edit
 
     def _touch(self) -> None:
         self._last_activity = asyncio.get_running_loop().time()
+        self.version += 1
         self._activity.set()
 
+    async def next_activity(self, since: int, timeout: float) -> None:
+        """Return once anything arrived after `since` (a `version`), or after `timeout` seconds."""
+        if self.version != since or timeout <= 0:
+            return
+        self._activity.clear()
+        try:
+            await asyncio.wait_for(self._activity.wait(), timeout)
+        except TimeoutError:
+            pass
+
     def add_new(self, msg: Any) -> None:
-        if msg.out:
+        if msg.out or isinstance(msg, types.MessageService):
             return
         self._edited.pop(msg.id, None)
         self._new[msg.id] = msg
         self._touch()
 
     def add_edit(self, msg: Any) -> None:
-        if msg.out:
+        if msg.out or isinstance(msg, types.MessageService):
             return
         if msg.id in self._new or msg.id > self.after_id:
             # A message newer than the action is a reply, even if its "new" event was missed.

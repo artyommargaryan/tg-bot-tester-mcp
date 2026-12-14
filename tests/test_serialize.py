@@ -105,3 +105,13 @@ def test_long_text_truncated():
 def test_edited_and_reply_to():
     out = serialize_message(make_message(1, "x", edit_date=DEFAULT_DATE, reply_to=1200))
     assert out["edited"] is True and out["reply_to_id"] == 1200
+
+
+def test_service_message_marked():
+    from tests.factories import BOT_ID
+
+    msg = types.MessageService(
+        id=9, peer_id=types.PeerUser(BOT_ID), date=DEFAULT_DATE, action=types.MessageActionPinMessage(), out=False
+    )
+    out = serialize_message(msg)
+    assert out["service"] == "pin_message" and out["text"] == "" and out["from_bot"] is True

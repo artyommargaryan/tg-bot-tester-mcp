@@ -1,9 +1,10 @@
 import asyncio
+import time
 
 import pytest
 from telethon.tl import functions, types
 
-from tests.factories import callback, inline_markup, make_message
+from tests.factories import DEFAULT_DATE, callback, inline_markup, make_message
 from tg_bot_tester_mcp import tools
 from tg_bot_tester_mcp.errors import ToolFailure
 from tg_bot_tester_mcp.tools import check_reply
@@ -129,3 +130,57 @@ async def test_reset_chat_without_start(tg, fake):
     fake.add_history("a")
     res = await tools.reset_chat(tg, "@demo_bot", send_start=False)
     assert fake.sent == [] and res == {"deleted_count": 1, "sent_id": None, "replies": [], "timed_out": False}
+
+
+async def test_assert_reply_ignores_pin_service_message(tg, fake):
+    sent = fake.add_history("/order", out=True)
+
+    async def later():
+        await asyncio.sleep(0.02)
+        await fake.emit_new(fake.add_history("Order #123 confirmed"))
+        await fake.emit_new(fake.add_service())
+
+    asyncio.ensure_future(later())
+    res = await tools.assert_reply(tg, "@demo_bot", contains="Order", after_id=sent.id, timeout=1)
+    assert res["passed"] is True and res["matched_message"]["text"] == "Order #123 confirmed"
+
+
+async def test_assert_reply_without_after_id_skips_service(tg, fake):
+    fake.add_history("Order #123 confirmed")
+    fake.add_service()
+    res = await tools.assert_reply(tg, "@demo_bot", contains="Order")
+    assert res["passed"] is True
+
+
+async def test_assert_reply_waits_for_slow_edit(tg, fake):
+    sent = fake.add_history("/ask", out=True)
+
+    async def later():
+        await asyncio.sleep(0.02)
+        loading = fake.add_history("Loading…")
+        await fake.emit_new(loading)
+        await asyncio.sleep(0.3)  # well past the 0.05 s quiet period
+        await fake.emit_edit(make_message(loading.id, "Answer: 42", edit_date=DEFAULT_DATE))
+
+    asyncio.ensure_future(later())
+    start = time.monotonic()
+    res = await tools.assert_reply(tg, "@demo_bot", contains="42", after_id=sent.id, timeout=2)
+    assert res["passed"] is True and res["matched_message"]["text"] == "Answer: 42"
+    assert time.monotonic() - start < 1.5
+
+
+async def test_assert_reply_reports_latest_text_after_timeout(tg, fake):
+    sent = fake.add_history("/ask", out=True)
+    fake.add_history("Loading…")
+    start = time.monotonic()
+    res = await tools.assert_reply(tg, "@demo_bot", contains="42", after_id=sent.id, timeout=0.3)
+    assert res["passed"] is False and "Loading" in res["reason"]
+    assert time.monotonic() - start >= 0.3
+
+
+async def test_assert_reply_invalid_regex_fails_fast(tg, fake):
+    sent = fake.add_history("/ask", out=True)
+    start = time.monotonic()
+    with pytest.raises(ToolFailure) as e:
+        await tools.assert_reply(tg, "@demo_bot", regex="(", after_id=sent.id, timeout=2)
+    assert e.value.code == "invalid_argument" and time.monotonic() - start < 0.5

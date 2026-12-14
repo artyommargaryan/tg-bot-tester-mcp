@@ -119,3 +119,34 @@ def test_missing_file_and_directory(tmp_path, dirs):
     (cwd / "sub").mkdir()
     assert code_of(lambda: resolve_upload_path("nope.txt", make_cfg(tmp_path), cwd)) == "file_not_found"
     assert code_of(lambda: resolve_upload_path("sub", make_cfg(tmp_path), cwd)) == "file_not_found"
+
+
+@pytest.mark.parametrize("name", [
+    ".env.local", ".env.production", ".envrc", "prod.env", ".ENV", "Tester.SESSION", "x.Session-Journal",
+])
+def test_secret_variants_refused(tmp_path, dirs, name):
+    cwd, _ = dirs
+    (cwd / name).write_text("secret")
+    assert code_of(lambda: resolve_upload_path(name, make_cfg(tmp_path), cwd)) == "file_not_allowed"
+
+
+def test_hard_link_to_session_refused(tmp_path, dirs):
+    cwd, _ = dirs
+    cfg = make_cfg(tmp_path)
+    cfg.session_path.parent.mkdir()
+    cfg.session_path.write_text("secret")
+    os.link(cfg.session_path, cwd / "innocent.dat")
+    assert code_of(lambda: resolve_upload_path("innocent.dat", cfg, cwd)) == "file_not_allowed"
+
+
+def test_home_as_cwd_is_not_an_upload_root(tmp_path, dirs, monkeypatch):
+    cwd, fixtures = dirs
+    monkeypatch.setenv("HOME", str(cwd))
+    err_code = code_of(lambda: resolve_upload_path("a.txt", make_cfg(tmp_path), cwd))
+    assert err_code == "file_not_allowed"
+    assert resolve_upload_path(str(fixtures / "pic.png"), make_cfg(tmp_path), cwd) == (fixtures / "pic.png").resolve()
+
+
+def test_filesystem_root_as_cwd_is_not_an_upload_root(tmp_path, dirs):
+    _, fixtures = dirs
+    assert code_of(lambda: resolve_upload_path(str(tmp_path / "outside.txt"), make_cfg(tmp_path), Path("/"))) == "file_not_allowed"

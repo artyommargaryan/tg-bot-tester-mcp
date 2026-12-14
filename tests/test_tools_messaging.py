@@ -168,3 +168,34 @@ async def test_send_file_as_photo_with_caption(tg, fake, tmp_path, monkeypatch):
     await tools.send_file(tg, "@demo_bot", "cat.jpg", caption="a cat", as_photo=True, wait=False)
     _, kwargs = fake.uploads[0]
     assert kwargs["force_document"] is False and kwargs["caption"] == "a cat"
+
+
+@pytest.mark.parametrize("error_type", [
+    errors.FloodPremiumWaitError, errors.FloodTestPhoneWaitError, errors.SlowModeWaitError,
+])
+async def test_guarded_maps_every_flood_error(error_type):
+    err = await guarded_error(error_type(request=None, capture=12))
+    assert err["code"] == "flood_wait" and err["seconds"] == 12
+
+
+async def test_guarded_maps_duplicated_auth_key_and_resets():
+    called = []
+
+    async def on_logged_out():
+        called.append(True)
+
+    err = await guarded_error(errors.AuthKeyDuplicatedError(request=None), on_logged_out=on_logged_out)
+    assert err["code"] == "not_logged_in" and called == [True]
+
+
+async def test_guarded_telegram_error_keeps_detail():
+    err = await guarded_error(errors.MessageIdInvalidError(request=None))
+    assert err["code"] == "telegram_error"
+    assert "MessageIdInvalidError" in err["message"] and "invalid" in err["message"]
+
+
+async def test_get_messages_marks_service_messages(tg, fake):
+    fake.add_history("Order #123 confirmed")
+    fake.add_service()
+    res = await tools.get_messages(tg, "@demo_bot")
+    assert res["messages"][-1]["service"] == "pin_message" and "service" not in res["messages"][0]

@@ -138,3 +138,32 @@ def test_make_client_settings(cfg, tmp_path):
     test_cfg = dataclasses.replace(cfg, session_path=tmp_path / "test.session", test_dc=True)
     test_client = make_client(test_cfg)
     assert test_client.session.dc_id == 2 and test_client.session.server_address == "149.154.167.40"
+
+
+async def test_second_process_on_same_session_is_refused(cfg, fake):
+    from tests.fakes import FakeClient
+
+    first = TelegramSession(cfg, client_factory=lambda c: fake)
+    await first.get_client()
+    second = TelegramSession(cfg, client_factory=lambda c: FakeClient())
+    err = await failure(second.get_client())
+    assert err.code == "session_in_use" and "TG_SESSION_PATH" in err.message
+    await first.reset()
+    await second.get_client()
+
+
+async def test_session_lock_released_when_not_logged_in(cfg, fake):
+    from tests.fakes import FakeClient
+
+    fake.authorized = False
+    first = TelegramSession(cfg, client_factory=lambda c: fake)
+    assert (await failure(first.get_client())).code == "not_logged_in"
+    await TelegramSession(cfg, client_factory=lambda c: FakeClient()).get_client()
+
+
+async def test_session_lock_file_owner_only(cfg, fake):
+    import stat
+
+    await TelegramSession(cfg, client_factory=lambda c: fake).get_client()
+    lock = cfg.session_path.with_name(cfg.session_path.name + ".lock")
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600

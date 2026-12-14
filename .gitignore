@@ -2,6 +2,7 @@
 .env
 *.session
 *.session-journal
+*.session.lock
 
 # Python and tooling
 .venv/

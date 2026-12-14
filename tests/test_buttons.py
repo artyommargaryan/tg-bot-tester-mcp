@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 import pytest
 from telethon import errors
 from telethon.tl import functions, types
@@ -164,3 +167,40 @@ async def test_password_protected_callback_refused(tg, fake):
     with pytest.raises(ToolFailure) as e:
         await tools.click_button(tg, "@demo_bot", label="Transfer")
     assert e.value.code == "button_not_supported" and fake.requests == []
+
+
+async def test_reply_keyboard_press_reports_edits(tg, fake):
+    status = fake.add_history("Status: off")
+    fake.add_history("Menu", reply_markup=keyboard_markup([reply_button("Toggle")]))
+
+    async def edit_later():
+        await asyncio.sleep(0.05)
+        await fake.emit_edit(make_message(status.id, "Status: on", edit_date=DEFAULT_DATE))
+
+    asyncio.ensure_future(edit_later())
+    res = await tools.click_button(tg, "@demo_bot", label="Toggle", timeout=1)
+    assert [e["text"] for e in res["edited"]] == ["Status: on"] and res["timed_out"] is False
+
+
+async def test_toast_only_callback_returns_quickly(tg, fake):
+    fake.add_history("Plan", reply_markup=inline_markup([callback("Free", b"free")]))
+    fake.on_request(functions.messages.GetBotCallbackAnswerRequest,
+                    lambda r: types.messages.BotCallbackAnswer(cache_time=0, message="Already selected"))
+    start = time.monotonic()
+    res = await tools.click_button(tg, "@demo_bot", label="Free", timeout=2)
+    assert res["callback_answer"]["text"] == "Already selected" and res["timed_out"] is False
+    assert time.monotonic() - start < 0.5
+
+
+async def test_slow_callback_answer_bounded_by_timeout(tg, fake):
+    fake.add_history("Plan", reply_markup=inline_markup([callback("Free", b"free")]))
+
+    async def slow(request):
+        await asyncio.sleep(2)
+        return types.messages.BotCallbackAnswer(cache_time=0, message="late")
+
+    fake.on_request(functions.messages.GetBotCallbackAnswerRequest, slow)
+    start = time.monotonic()
+    res = await tools.click_button(tg, "@demo_bot", label="Free", timeout=0.2)
+    assert res["callback_answer"] is None and res["timed_out"] is True
+    assert time.monotonic() - start < 0.6

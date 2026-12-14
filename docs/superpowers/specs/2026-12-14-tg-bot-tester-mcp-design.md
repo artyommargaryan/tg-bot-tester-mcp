@@ -160,6 +160,9 @@ bot), so two calls running at once don't take each other's replies.
 - `flood_wait`: Telegram rate limit; include the seconds to wait and don't retry automatically
   (Telethon's own automatic flood-wait sleeping is turned off: `flood_sleep_threshold=0`)
 - `file_not_allowed`: `path` is outside the allowed folders
+- `session_in_use`: another process holds the session file (a lock file next to it)
+- also `message_not_found`, `file_not_found`, `invalid_argument`, `config_error`, `network_error`,
+  `telegram_error`, `internal_error`
 
 **Safety.**
 
@@ -204,6 +207,12 @@ After changing bot behavior, test it through the tg-bot-tester-mcp MCP server:
 reset_chat, run the affected flow, and assert on the replies.
 Turn each working flow into a test in tests/e2e/.
 ```
+
+**Changes after the final review (Dec 15).** `assert_reply` with `after_id` re-checks on every
+new message or edit until the conditions hold or the timeout ends. Service messages never count as
+replies. Every Telegram rate-limit error maps to `flood_wait`. A toast-only callback answer counts
+as the bot's response. `send_file` refuses `.env`-style files case-insensitively and never treats
+the home folder or `/` as an upload root. Only one process may use a session file at a time.
 
 ## Publishing as open source
 

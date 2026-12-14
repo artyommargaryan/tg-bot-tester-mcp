@@ -37,9 +37,34 @@ def check_range(name: str, value: int, low: int, high: int) -> int:
     return value
 
 
+def _is_secret_name(name: str) -> bool:
+    # casefold: on case-insensitive file systems ".ENV" is the same file as ".env"
+    name = name.casefold()
+    return (
+        name in (".env", ".envrc")
+        or name.startswith(".env.")
+        or name.endswith(".env")
+        or name.endswith(SECRET_SUFFIXES)
+    )
+
+
 def _is_secret(path: Path, cfg: Config) -> bool:
-    name = path.name
-    return name == ".env" or name.endswith(SECRET_SUFFIXES) or path == cfg.session_path.resolve()
+    if _is_secret_name(path.name):
+        return True
+    session = cfg.session_path
+    if path == session.resolve():
+        return True
+    try:  # a hard link to the session under an innocent name
+        return path.exists() and session.exists() and path.samefile(session)
+    except OSError:
+        return False
+
+
+def _upload_roots(cfg: Config, cwd: Path) -> tuple[Path, ...]:
+    """The working directory counts, unless it is the home folder or the file-system root."""
+    cwd = cwd.resolve()
+    broad = {Path.home().resolve(), Path(cwd.anchor)}
+    return ((cwd,) if cwd not in broad else ()) + cfg.upload_dirs
 
 
 def resolve_upload_path(path: str, cfg: Config, cwd: Path) -> Path:
@@ -51,9 +76,9 @@ def resolve_upload_path(path: str, cfg: Config, cwd: Path) -> Path:
     resolved = candidate.resolve()
     if _is_secret(resolved, cfg):
         raise ToolFailure("file_not_allowed", f"{path!r} points at a secret (.env or a session file) and is never uploaded.")
-    roots = (cwd.resolve(), *cfg.upload_dirs)
+    roots = _upload_roots(cfg, cwd)
     if not any(resolved.is_relative_to(root) for root in roots):
-        allowed = ", ".join(str(r) for r in roots)
+        allowed = ", ".join(str(r) for r in roots) or "none: the working directory is the home folder or /"
         raise ToolFailure(
             "file_not_allowed",
             f"{path!r} is outside the allowed folders ({allowed}). Add its folder to TG_UPLOAD_DIRS.",
