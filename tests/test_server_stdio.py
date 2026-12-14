@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import threading
 
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
@@ -74,15 +75,29 @@ def test_stdout_carries_only_protocol(tmp_path):
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
             "name": "send_message", "arguments": {"bot": "@demo_bot", "text": "/start"}}},
     ]
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         [sys.executable, "-m", "tg_bot_tester_mcp"],
-        input="".join(json.dumps(r) + "\n" for r in requests),
-        capture_output=True, text=True, timeout=30, cwd=tmp_path, env={**server_env(tmp_path), "PATH": ""},
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        cwd=tmp_path, env={**server_env(tmp_path), "PATH": ""},
     )
-    lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    assert lines, proc.stderr
-    messages = [json.loads(line) for line in lines]
+    watchdog = threading.Timer(30, proc.kill)
+    watchdog.start()
+    try:
+        # Keep stdin open until the tool call is answered: EOF makes the server shut down.
+        proc.stdin.write("".join(json.dumps(r) + "\n" for r in requests))
+        proc.stdin.flush()
+        messages = []
+        while not any(m.get("id") == 2 for m in messages):
+            line = proc.stdout.readline()
+            assert line, "server closed stdout before answering"
+            if line.strip():
+                messages.append(json.loads(line))  # every stdout line must be JSON-RPC
+    finally:
+        watchdog.cancel()
+        proc.stdin.close()
+        proc.wait(timeout=10)
+        proc.stdout.close()
+        proc.stderr.close()
     assert all(m.get("jsonrpc") == "2.0" for m in messages)
     call = next(m for m in messages if m.get("id") == 2)
-    text = json.dumps(call["result"])
-    assert "not_logged_in" in text
+    assert "not_logged_in" in json.dumps(call["result"])
