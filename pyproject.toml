@@ -23,7 +23,7 @@ classifiers = [
 ]
 dependencies = [
     "mcp>=2.3,<3",
-    "telethon>=1.40,<2",
+    "telethon>=1.46,<2",
     "python-dotenv>=1.0",
 ]
 
