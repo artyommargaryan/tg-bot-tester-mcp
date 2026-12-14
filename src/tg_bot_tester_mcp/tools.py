@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 from telethon import errors
-from telethon.tl.functions.messages import GetBotCallbackAnswerRequest
+from telethon.tl.functions.messages import DeleteHistoryRequest, GetBotCallbackAnswerRequest
+from telethon.tl.functions.users import GetFullUserRequest
 
 from .buttons import find_button, latest_with_buttons
 from .client import Chat, TelegramSession, not_logged_in
 from .errors import ToolFailure
 from .guards import check_range, clamp_timeout, resolve_upload_path
-from .serialize import button_type, serialize_message
+from .serialize import button_rows, button_type, serialize_message
 from .waiting import Collected
 
 log = logging.getLogger(__name__)
@@ -236,3 +238,90 @@ async def _press_callback(
         "edited": [serialize_message(m) for m in res.edited],
         "timed_out": res.timed_out,
     }
+
+
+def check_reply(
+    msg: Any, contains: str | None, regex: str | None, has_buttons: bool | None
+) -> tuple[bool, str]:
+    """Check a bot message's plain text (no Markdown) and buttons against the conditions."""
+    text = msg.message or ""
+    failed: list[str] = []
+    if contains is not None and contains not in text:
+        failed.append(f"text does not contain {contains!r}")
+    if regex is not None:
+        try:
+            pattern = re.compile(regex, re.S)
+        except re.error as exc:
+            raise ToolFailure("invalid_argument", f"regex {regex!r} is invalid: {exc}") from None
+        if not pattern.search(text):
+            failed.append(f"text does not match /{regex}/")
+    if has_buttons is not None:
+        present = bool(button_rows(msg.reply_markup))
+        if present != has_buttons:
+            failed.append("message has buttons" if present else "message has no buttons")
+    if not failed:
+        return True, "all conditions met"
+    return False, "; ".join(failed) + f"; actual text: {text[:200]!r}"
+
+
+async def assert_reply(
+    tg: TelegramSession,
+    bot: str,
+    contains: str | None = None,
+    regex: str | None = None,
+    has_buttons: bool | None = None,
+    after_id: int | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    async with tg.chat(bot) as chat:
+        if after_id is not None:
+            res = await _wait_after(tg, chat, after_id, timeout=timeout, expect_count=1)
+            if not res.replies:
+                return {
+                    "passed": False,
+                    "reason": f"no bot reply after message {after_id} within {_timeout(tg, timeout):g} s",
+                    "matched_message": None,
+                }
+            msg = res.replies[-1]
+        else:
+            recent = await chat.client.get_messages(chat.entity, limit=RECENT_FOR_BUTTONS)
+            msg = next((m for m in recent or [] if not m.out), None)
+            if msg is None:
+                return {"passed": False, "reason": "no bot message in the chat", "matched_message": None}
+    passed, reason = check_reply(msg, contains, regex, has_buttons)
+    return {"passed": passed, "reason": reason, "matched_message": serialize_message(msg)}
+
+
+async def get_bot_info(tg: TelegramSession, bot: str) -> dict[str, Any]:
+    async with tg.chat(bot) as chat:
+        full = await chat.client(GetFullUserRequest(chat.entity))
+    user = chat.entity
+    info = full.full_user.bot_info
+    return {
+        "id": user.id,
+        "username": user.username,
+        "name": " ".join(part for part in (user.first_name, user.last_name) if part),
+        "about": full.full_user.about,
+        "description": info.description if info else None,
+        "commands": [{"command": c.command, "description": c.description} for c in (info.commands or [])]
+        if info
+        else [],
+    }
+
+
+async def reset_chat(tg: TelegramSession, bot: str, send_start: bool = True) -> dict[str, Any]:
+    async with tg.chat(bot) as chat:
+        counted = await chat.client.get_messages(chat.entity, limit=0)
+        deleted_count = getattr(counted, "total", 0) or 0
+        while True:  # only ever this bot's chat, only on the tester's side (revoke=False)
+            result = await chat.client(
+                DeleteHistoryRequest(peer=chat.entity, max_id=0, just_clear=True, revoke=False)
+            )
+            if not result.offset:
+                break
+        if not send_start:
+            return {"deleted_count": deleted_count, "sent_id": None, "replies": [], "timed_out": False}
+        started = await _send_and_collect(
+            tg, chat, lambda: tg.send_text(chat, "/start"), wait=True, timeout=None, expect_count=1
+        )
+    return {"deleted_count": deleted_count, **started}
