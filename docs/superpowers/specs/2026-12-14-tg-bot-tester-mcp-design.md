@@ -1,13 +1,14 @@
-# Telegram bot tester MCP server: design
+# Unofficial Telegram Bot Tester (tg-bot-tester-mcp): design
 
 Dec 14, 2026 · Artyom Margaryan
 
-This is the original spec with the changes agreed on Dec 14 worked in. The
-"Changes from the first draft" section at the end lists them and why.
+This is the original spec with the changes agreed on Dec 14 worked in, including the open-source
+release. The "Changes from the first draft" section at the end lists them and why.
 
 ## Goal
 
-Build a local MCP server, `telegram-tester`, that lets Claude Code test a Telegram bot end to end
+Build a local MCP server, `tg-bot-tester-mcp` (human-readable title: "Unofficial Telegram Bot
+Tester"), published as open source on PyPI and the MCP Registry, that lets Claude Code test a Telegram bot end to end
 by acting as a real Telegram user. Claude Code calls its tools to message the bot, read the
 replies, press buttons and check that the bot behaves correctly.
 
@@ -34,16 +35,21 @@ bot itself, group-admin features and payments.
 - `mcp` 2.x (official Python SDK, `MCPServer`), stdio transport
 - `telethon` 1.x (2.0 is a different, pre-release API)
 - `python-dotenv` for config, `pytest` + `pytest-asyncio` for the server's own tests
-- Dependencies managed with `uv` (`pyproject.toml`)
-- Repo: `~/Projects/telegram-tester-mcp/`, its own git repo
+- Dependencies managed with `uv` (`pyproject.toml`), built with hatchling
+- Installed and run with `uvx tg-bot-tester-mcp`; `tg-bot-tester-mcp login` is the login subcommand
 
 ```
-telegram-tester-mcp/
-  pyproject.toml
+tg-bot-tester-mcp/
+  pyproject.toml        # PyPI metadata, console script tg-bot-tester-mcp
+  LICENSE               # MIT
+  CHANGELOG.md
+  server.json           # MCP Registry entry
+  .github/workflows/    # tests on push
   .env.example          # TG_API_ID, TG_API_HASH, TG_SESSION_PATH, TG_ALLOWED_BOTS, ...
-  .gitignore            # .env, *.session
-  README.md             # setup, login, registering with Claude Code
-  src/telegram_tester/
+  .gitignore            # .env, *.session, *.session-journal
+  README.md             # disclaimer, safety, setup, login, registering with Claude Code
+  src/tg_bot_tester_mcp/
+    cli.py              # `tg-bot-tester-mcp` (server) and `tg-bot-tester-mcp login`
     server.py           # MCPServer app + tool definitions
     client.py           # one shared Telethon client, connect/reconnect
     serialize.py        # Telethon Message -> plain dict
@@ -60,19 +66,21 @@ Never print to stdout outside the MCP protocol: stdout is the transport, so logs
 
 ## Configuration and login
 
-All settings come from environment variables, loaded from `.env` if it exists.
+All settings come from environment variables. A `.env` file in the working directory is also read,
+but only its `TG_*` keys, and real environment variables win. Users supply their own API ID and hash;
+none ship with the package.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `TG_API_ID` | yes | API ID from my.telegram.org → API development tools |
 | `TG_API_HASH` | yes | API hash from the same page |
-| `TG_SESSION_PATH` | no | Path to the Telethon session file; default `./tester.session` |
-| `TG_ALLOWED_BOTS` | yes | Comma-separated bot usernames the server may talk to, e.g. `@my_test_bot` |
+| `TG_SESSION_PATH` | no | Path to the Telethon session file; default `$XDG_CONFIG_HOME/tg-bot-tester-mcp/tester.session` (`~/.config/...` when unset) |
+| `TG_ALLOWED_BOTS` | yes | Comma-separated bot usernames the server may talk to, e.g. `@my_test_bot`. Each must be a valid username; wildcards are refused |
 | `TG_DEFAULT_TIMEOUT` | no | Seconds to wait for a reply; default `10` |
 | `TG_TEST_DC` | no | `true` to use Telegram's test servers instead of production |
 | `TG_UPLOAD_DIRS` | no | Comma-separated folders `send_file` may upload from, in addition to the working directory |
 
-Login happens once, by hand, outside MCP. `python -m telegram_tester.login` asks for the phone
+Login happens once, by hand, outside MCP. `tg-bot-tester-mcp login` asks for the phone
 number, the code Telegram sends and the 2FA password if there is one, then saves the session file
 (readable by the owner only). The MCP server never asks for codes: if the session is missing or
 expired, every tool returns a clear error that says to run the login script.
@@ -158,22 +166,26 @@ bot), so two calls running at once don't take each other's replies.
 - Only talk to usernames in `TG_ALLOWED_BOTS`. No tool may message people, groups or channels.
 - No tool reads other chats or the contact list.
 - Never return or log the session string, API hash or phone number.
-- Space outgoing messages at least 0.5 s apart to avoid rate limits.
+- Space outgoing messages at least 0.5 s apart to avoid rate limits. This is not configurable.
 - `reset_chat` deletes only in the chat with the allowed bot.
+- These defaults stay on in the published package: the allow-list is required (the server refuses
+  to work without one), the 0.5 s spacing stays, and `flood_wait` is never retried automatically.
+- `send_file` never uploads `.env`, `*.session` or `*.session-journal` files, or the configured
+  session file, even from an allowed folder.
 
 ## Using it from Claude Code
 
 Register the server once (the README must show this):
 
 ```bash
-claude mcp add telegram-tester \
+claude mcp add tg-bot-tester-mcp \
   -e TG_API_ID=... -e TG_API_HASH=... -e TG_ALLOWED_BOTS=@my_test_bot \
-  -e TG_UPLOAD_DIRS=/path/to/bot/tests/fixtures \
-  -- uv run --directory /path/to/telegram-tester-mcp python -m telegram_tester.server
+  -- uvx tg-bot-tester-mcp
 ```
 
-`uv run --directory` makes the server's own folder the working directory, so a relative
-`TG_SESSION_PATH` and `.env` are found there, and files from the bot's repo need `TG_UPLOAD_DIRS`.
+Claude Code starts the server in the bot's project folder, so that is the working directory: files
+there can be uploaded, and `TG_UPLOAD_DIRS` adds other folders. The session file lives in the
+user's config folder, not in the project, so it can't be committed with the bot's code.
 
 The intended testing loop:
 
@@ -188,14 +200,40 @@ The intended testing loop:
 Add this to the bot project's CLAUDE.md:
 
 ```markdown
-After changing bot behavior, test it through the telegram-tester MCP:
+After changing bot behavior, test it through the tg-bot-tester-mcp MCP server:
 reset_chat, run the affected flow, and assert on the replies.
 Turn each working flow into a test in tests/e2e/.
 ```
 
+## Publishing as open source
+
+- **Name.** Package, command, MCP server name and repo: `tg-bot-tester-mcp`; Python package
+  `tg_bot_tester_mcp`. Telegram's API terms forbid "Telegram" in an app's title unless it is preceded
+  by "Unofficial", so the human-readable title is "Unofficial Telegram Bot Tester" and is used only
+  as a title (README heading, `server.json` `title`, the MCP server's display title).
+- **No secrets in the repo.** `.env`, `*.session` and `*.session-journal` are git-ignored. The repo
+  and its history hold no API ID or hash, phone number or session file; users supply their own
+  `TG_API_ID` and `TG_API_HASH`.
+- **README.** At the top: it uses the Telegram API and is not affiliated with Telegram. A "Safety"
+  section: use a spare account; accounts that use API clients may be put under observation by
+  Telegram; only message your own bots; don't remove the allow-list or the rate limits. Also setup,
+  login, the `claude mcp add` command and an example session. A hidden
+  `<!-- mcp-name: io.github.artyommargaryan/tg-bot-tester-mcp -->` line proves PyPI ownership to the
+  MCP Registry.
+- **License.** MIT (Telethon is MIT too), in `LICENSE`.
+- **PyPI.** `pyproject.toml` with name `tg-bot-tester-mcp`, version 0.1.0, description, `license =
+  "MIT"`, and the console script `tg-bot-tester-mcp` (no arguments: run the server; `login`: log in).
+  Runs with `uvx tg-bot-tester-mcp`. Checked locally with `uv build`; nothing is uploaded.
+- **MCP Registry.** `server.json` (schema 2025-12-11), name
+  `io.github.artyommargaryan/tg-bot-tester-mcp`, one `pypi` package with `runtimeHint: "uvx"`,
+  stdio transport and the `TG_*` variables. Its version matches `pyproject.toml`.
+- **CHANGELOG.md** with the 0.1.0 entry.
+- **CI.** A GitHub Actions workflow runs the tests on push (and on pull requests) on Python 3.11
+  to 3.14, and checks that the package builds.
+
 ## Acceptance criteria
 
-- [ ] `login.py` creates a session file; the server reuses it with no prompts
+- [ ] `tg-bot-tester-mcp login` creates a session file; the server reuses it with no prompts
 - [ ] With no session, every tool returns `not_logged_in` instead of hanging
 - [ ] `send_message` with `/start` returns the bot's reply in one call
 - [ ] A bot that answers in 3 messages returns all 3 when `expect_count=3`
@@ -217,11 +255,16 @@ the builder verifies everything else with unit tests and a stdio smoke test.
 | --- | --- |
 | `mcp` 2.x `MCPServer` instead of `FastMCP` | `FastMCP` was renamed in `mcp` 2.0; the old import now fails. |
 | Telethon pinned to 1.x | 2.0 is a different, pre-release API. |
-| New `TG_UPLOAD_DIRS` setting | `uv run --directory` makes the server's folder the working directory, so files from the bot's repo would otherwise be refused. |
+| New `TG_UPLOAD_DIRS` setting | Lets `send_file` use fixtures outside the working directory. |
 | `flood_sleep_threshold=0` | Telethon otherwise sleeps through flood waits under 60 s, which is an automatic retry. |
 | Contact, location and other buttons refused with `button_not_supported` | Pressing a contact button sends the test account's phone number to the bot. |
 | Waiting returns after `expect_count` replies plus a quiet period | Defines how `expect_count` and the quiet period work together. |
 | Edits count as replies for `click_button` | Bots often answer a press by editing the message, not by sending one. |
 | `wait_for_reply` also reads history after `after_id` | Replies that arrived before the call are not missed. |
 | A lock per bot | Tool calls running at once would otherwise take each other's replies. |
-| Repo at `~/Projects/telegram-tester-mcp/` | A complete spec is a real project, not a note in the personal folder. |
+| Renamed to `tg-bot-tester-mcp`, title "Unofficial Telegram Bot Tester" | Telegram's API terms on app titles; open-source release. |
+| Run with `uvx tg-bot-tester-mcp`, login as `tg-bot-tester-mcp login` | Installable from PyPI without cloning. |
+| Session file defaults to the user's config folder | Under `uvx` the working directory is the bot's repo; a session file there could be committed. |
+| `.env` read for `TG_*` keys only | Under `uvx` the working directory's `.env` belongs to the bot and holds its own secrets. |
+| Allow-list entries must be valid usernames; no wildcards | The allow-list stays required and can't be switched off. |
+| `send_file` never uploads `.env` or session files | The working directory may hold them. |
