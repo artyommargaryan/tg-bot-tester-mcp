@@ -87,8 +87,88 @@ def _media(msg: Any) -> dict[str, Any] | None:
     }
 
 
+def _rich_text(t: Any) -> str:
+    """A RichText tree (TextPlain, TextBold, TextConcat, ...) as plain text, without formatting."""
+    if t is None or isinstance(t, (types.TextEmpty, types.TextImage)):
+        return ""
+    if isinstance(t, str):
+        return t
+    if isinstance(t, types.TextPlain):
+        return t.text
+    if isinstance(t, types.TextConcat):
+        return "".join(_rich_text(part) for part in t.texts)
+    if isinstance(t, types.TextCustomEmoji):
+        return t.alt
+    if isinstance(t, types.TextMath):
+        return t.source
+    return _rich_text(getattr(t, "text", None))  # bold, italic, url, mention, ...: the text inside
+
+
+def _item_lines(item: Any, prefix: str) -> list[str]:
+    if getattr(item, "checkbox", None):
+        prefix += "[x] " if item.checked else "[ ] "
+    if hasattr(item, "blocks"):
+        lines = [line for block in item.blocks for line in _block_lines(block)] or [""]
+    else:
+        lines = [_rich_text(item.text)]
+    return [prefix + lines[0]] + ["  " + line for line in lines[1:]]
+
+
+def _block_lines(block: Any) -> list[str]:
+    """One page block of a rich message as lines of plain text."""
+    if isinstance(block, types.PageBlockList):
+        return [line for item in block.items for line in _item_lines(item, "- ")]
+    if isinstance(block, types.PageBlockOrderedList):
+        lines: list[str] = []
+        for i, item in enumerate(block.items):
+            num = item.num or str(item.value if item.value is not None else (block.start or 1) + i)
+            lines += _item_lines(item, f"{num}. ")
+        return lines
+    if isinstance(block, types.PageBlockTable):
+        rows = [" | ".join(_rich_text(cell.text) for cell in row.cells).rstrip() for row in block.rows]
+        return [_rich_text(block.title), *rows]
+    if isinstance(block, types.PageBlockButtonRow):
+        return [" ".join(f"[{_rich_text(button.text)}]" for button in block.buttons)]
+    if isinstance(block, types.PageBlockCover):
+        return _block_lines(block.cover)
+    if isinstance(block, types.PageBlockMath):
+        return [block.source]
+    if isinstance(block, types.PageBlockAuthorDate):
+        return [_rich_text(block.author)]
+    # Paragraphs, headings, quotes, details, collages, media: title, text, child blocks, caption.
+    lines = [_rich_text(getattr(block, name)) for name in ("title", "text") if getattr(block, name, None) is not None]
+    for name in ("blocks", "items"):
+        for child in getattr(block, name, None) or []:
+            lines += _block_lines(child)
+    caption = getattr(block, "caption", None)
+    if isinstance(caption, types.PageCaption):
+        lines += [_rich_text(caption.text), _rich_text(caption.credit)]
+    elif caption is not None:
+        lines.append(_rich_text(caption))
+    return lines
+
+
+def rich_message_text(rich: Any) -> str:
+    """A Bot API rich message (page blocks) as plain text: one line per block, table cells joined
+    by " | ", list items as "- item" or "1. item", inline formatting dropped."""
+    lines = [line for block in rich.blocks for line in _block_lines(block)]
+    return "\n".join(line for line in lines if line.strip())
+
+
+def plain_text(msg: Any) -> str:
+    """The message's text without formatting markers: what assert_reply's contains and regex see."""
+    rich = getattr(msg, "rich_message", None)
+    if rich is not None:
+        return rich_message_text(rich)
+    return getattr(msg, "message", None) or ""
+
+
 def serialize_message(msg: Any) -> dict[str, Any]:
-    text = markdown.unparse(getattr(msg, "message", None) or "", getattr(msg, "entities", None) or [])
+    rich = getattr(msg, "rich_message", None)
+    if rich is not None:  # sendRichMessage: the content is in blocks, the plain text is empty
+        text = rich_message_text(rich)
+    else:
+        text = markdown.unparse(getattr(msg, "message", None) or "", getattr(msg, "entities", None) or [])
     out: dict[str, Any] = {
         "id": msg.id,
         "date": msg.date.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if msg.date else None,
@@ -102,6 +182,8 @@ def serialize_message(msg: Any) -> dict[str, Any]:
     }
     if len(text) > MAX_TEXT_LEN:
         out["truncated"] = True
+    if rich is not None:
+        out["rich"] = True
     if isinstance(msg, types.MessageService):  # e.g. "pinned a message"; never a reply
         action = type(msg.action).__name__.removeprefix("MessageAction")
         out["service"] = re.sub(r"(?<!^)(?=[A-Z])", "_", action).lower()

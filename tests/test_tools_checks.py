@@ -98,6 +98,7 @@ async def test_get_bot_info(tg, fake):
     assert res == {
         "id": fake.bot.id, "username": "demo_bot", "name": "Demo", "about": "Real-estate alerts",
         "description": "Tracks listings", "commands": [{"command": "start", "description": "Start"}],
+        "menu_button": None,
     }
 
 
@@ -184,3 +185,49 @@ async def test_assert_reply_invalid_regex_fails_fast(tg, fake):
     with pytest.raises(ToolFailure) as e:
         await tools.assert_reply(tg, "@demo_bot", regex="(", after_id=sent.id, timeout=2)
     assert e.value.code == "invalid_argument" and time.monotonic() - start < 0.5
+
+
+def full_user_with_menu(fake, menu_button):
+    full = types.UserFull(
+        id=fake.bot.id, settings=types.PeerSettings(), notify_settings=types.PeerNotifySettings(),
+        common_chats_count=0, bot_info=types.BotInfo(commands=[], menu_button=menu_button),
+    )
+    fake.on_request(functions.users.GetFullUserRequest,
+                    lambda r: types.users.UserFull(full_user=full, chats=[], users=[fake.bot]))
+
+
+async def test_get_bot_info_reports_web_app_menu_button(tg, fake):
+    full_user_with_menu(fake, types.BotMenuButton("Open app", "https://example.com/app"))
+    res = await tools.get_bot_info(tg, "@demo_bot")
+    assert res["menu_button"] == {"type": "web_app", "text": "Open app", "url": "https://example.com/app"}
+
+
+async def test_get_bot_info_reports_commands_menu_button(tg, fake):
+    full_user_with_menu(fake, types.BotMenuButtonCommands())
+    assert (await tools.get_bot_info(tg, "@demo_bot"))["menu_button"] == {"type": "commands"}
+
+
+async def test_assert_reply_checks_rich_message_text(tg, fake):
+    from tests.factories import plain, rich
+
+    fake.add_history("x", rich_message=rich(
+        types.PageBlockParagraph(types.TextConcat([types.TextBold(plain("2")), plain(" of 22 categories on")])),
+    ))
+    res = await tools.assert_reply(tg, "@demo_bot", contains="2 of 22 categories")
+    assert res["passed"] is True and res["matched_message"]["rich"] is True
+
+
+async def test_assert_reply_contains_ignores_markdown_markers(tg, fake):
+    fake.add_history("2 of 22 categories on", entities=[types.MessageEntityItalic(0, 21)])
+    res = await tools.assert_reply(tg, "@demo_bot", contains="2 of 22 categories")
+    assert res["passed"] is True and res["matched_message"]["text"] == "__2 of 22 categories on__"
+
+
+async def test_reset_chat_description_warns_it_clears_the_whole_history():
+    from mcp import Client
+
+    from tg_bot_tester_mcp import server
+
+    async with Client(server.mcp) as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    assert "entire chat history" in listed["reset_chat"].description

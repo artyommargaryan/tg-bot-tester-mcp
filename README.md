@@ -120,8 +120,8 @@ arrived and 1.5 s have passed with nothing new, or at the timeout. A timeout is 
 | `get_messages(bot, limit=10, after_id?)` | Reads the chat, oldest first, both sides of the chat. |
 | `wait_for_reply(bot, after_id, timeout?, expect_count=1)` | Returns bot messages newer than `after_id`, including ones that already arrived. |
 | `assert_reply(bot, contains?, regex?, has_buttons?, after_id?, timeout?)` | Checks the newest bot reply; returns `passed`, `reason`, `matched_message`. With `after_id` it re-checks on every new message or edit until the conditions hold or the timeout ends, so a "Loading…" placeholder that is edited into the answer later still passes. |
-| `get_bot_info(bot)` | Returns the bot's name, about text, description and commands. |
-| `reset_chat(bot, send_start=true)` | Clears the chat on the tester's side only, then sends `/start`. |
+| `get_bot_info(bot)` | Returns the bot's name, about text, description, commands and `menu_button` (the button next to the text field, such as a Mini App). |
+| `reset_chat(bot, send_start=true)` | Deletes the **entire** chat history with the bot on the tester's side (the bot keeps its copy), then sends `/start`. On a real account this loses its real history with the bot. |
 
 Each message comes back in one shape:
 
@@ -140,6 +140,9 @@ Each message comes back in one shape:
 ```
 
 Text keeps Telegram's formatting as Markdown and is cut at 4,000 characters (`"truncated": true`).
+`assert_reply`'s `contains` and `regex` check the text without the Markdown markers. Rich messages,
+sent with the Bot API's `sendRichMessage`, carry `"rich": true`, and their blocks are flattened to
+plain text: one line per block, table cells joined by ` | `, list items as `- item`.
 Service messages, such as "pinned a message", carry a `"service"` field (e.g. `"pin_message"`) and
 never count as replies.
 
