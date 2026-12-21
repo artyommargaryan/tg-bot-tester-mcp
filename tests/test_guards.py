@@ -142,6 +142,7 @@ def test_hard_link_to_session_refused(tmp_path, dirs):
 def test_home_as_cwd_is_not_an_upload_root(tmp_path, dirs, monkeypatch):
     cwd, fixtures = dirs
     monkeypatch.setenv("HOME", str(cwd))
+    monkeypatch.setenv("USERPROFILE", str(cwd))  # what Windows uses for the home folder
     err_code = code_of(lambda: resolve_upload_path("a.txt", make_cfg(tmp_path), cwd))
     assert err_code == "file_not_allowed"
     assert resolve_upload_path(str(fixtures / "pic.png"), make_cfg(tmp_path), cwd) == (fixtures / "pic.png").resolve()

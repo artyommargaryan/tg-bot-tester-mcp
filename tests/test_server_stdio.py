@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -78,7 +79,9 @@ def test_stdout_carries_only_protocol(tmp_path):
     proc = subprocess.Popen(
         [sys.executable, "-m", "tg_bot_tester_mcp"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        cwd=tmp_path, env={**server_env(tmp_path), "PATH": ""},
+        # Windows can't start networking without SYSTEMROOT, so keep it; Linux and macOS don't set it.
+        cwd=tmp_path, env={**{k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ},
+                           **server_env(tmp_path), "PATH": ""},
     )
     watchdog = threading.Timer(30, proc.kill)
     watchdog.start()
@@ -89,7 +92,9 @@ def test_stdout_carries_only_protocol(tmp_path):
         messages = []
         while not any(m.get("id") == 2 for m in messages):
             line = proc.stdout.readline()
-            assert line, "server closed stdout before answering"
+            if not line:
+                proc.wait(timeout=10)
+                raise AssertionError(f"server closed stdout before answering; its stderr:\n{proc.stderr.read()}")
             if line.strip():
                 messages.append(json.loads(line))  # every stdout line must be JSON-RPC
     finally:

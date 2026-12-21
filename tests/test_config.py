@@ -51,8 +51,8 @@ def test_wildcard_or_bad_bot_name_is_config_error(tmp_path, bots):
 
 
 def test_session_suffix_added(tmp_path):
-    cfg = load_config({**BASE, "TG_SESSION_PATH": "/x/me"}, cwd=tmp_path)
-    assert cfg.session_path == Path("/x/me.session")
+    cfg = load_config({**BASE, "TG_SESSION_PATH": str(tmp_path / "x" / "me")}, cwd=tmp_path / "elsewhere")
+    assert cfg.session_path == tmp_path / "x" / "me.session"
 
 
 def test_relative_session_path_resolved_against_cwd(tmp_path):
@@ -61,8 +61,8 @@ def test_relative_session_path_resolved_against_cwd(tmp_path):
 
 
 def test_session_default_follows_xdg(tmp_path):
-    cfg = load_config({**BASE, "XDG_CONFIG_HOME": "/c"}, cwd=tmp_path)
-    assert cfg.session_path == Path("/c/tg-bot-tester-mcp/tester.session")
+    cfg = load_config({**BASE, "XDG_CONFIG_HOME": str(tmp_path / "c")}, cwd=tmp_path / "elsewhere")
+    assert cfg.session_path == tmp_path / "c" / "tg-bot-tester-mcp" / "tester.session"
 
 
 @pytest.mark.parametrize("value, expected", [("true", True), ("1", True), ("yes", True), ("false", False), ("", False)])

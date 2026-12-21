@@ -1,5 +1,6 @@
 import asyncio
 import dataclasses
+import sys
 
 import pytest
 from telethon.tl import types
@@ -161,6 +162,7 @@ async def test_session_lock_released_when_not_logged_in(cfg, fake):
     await TelegramSession(cfg, client_factory=lambda c: FakeClient()).get_client()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no Unix permission bits on Windows")
 async def test_session_lock_file_owner_only(cfg, fake):
     import stat
 
