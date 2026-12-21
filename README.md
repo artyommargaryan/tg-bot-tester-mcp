@@ -141,7 +141,8 @@ Each message comes back in one shape:
 
 Text keeps Telegram's formatting as Markdown and is cut at 4,000 characters (`"truncated": true`).
 `assert_reply`'s `contains` and `regex` check the text without the Markdown markers. Rich messages,
-sent with the Bot API's `sendRichMessage`, carry `"rich": true`, and their blocks are flattened to
+sent with the Bot API's `sendRichMessage`, carry `"rich": true` (other messages have no `rich` key),
+and their blocks are flattened to
 plain text: one line per block, table cells joined by ` | `, list items as `- item`.
 Service messages, such as "pinned a message", carry a `"service"` field (e.g. `"pin_message"`) and
 never count as replies.
