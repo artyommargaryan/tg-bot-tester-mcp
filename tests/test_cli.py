@@ -1,12 +1,18 @@
 import os
 import stat
+import sys
 
 import pytest
 
 from tg_bot_tester_mcp import cli
 from tg_bot_tester_mcp.login import secure_session_file
 
+# Windows has no Unix permission bits: chmod and umask only toggle read-only there, so the
+# session and lock files rely on the user profile's own access rules instead.
+needs_permission_bits = pytest.mark.skipif(sys.platform == "win32", reason="no Unix permission bits on Windows")
 
+
+@needs_permission_bits
 def test_secure_session_file_owner_only(tmp_path):
     session = tmp_path / "tester.session"
     session.write_bytes(b"")
@@ -78,6 +84,7 @@ def login_cfg(cfg, tmp_path):
     return dataclasses.replace(cfg, session_path=tmp_path / "login" / "tester.session")
 
 
+@needs_permission_bits
 async def test_login_session_file_is_owner_only_from_the_start(login_cfg, monkeypatch):
     from tg_bot_tester_mcp import login
 

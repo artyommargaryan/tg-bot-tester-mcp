@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ try:  # Windows
     import msvcrt
 except ImportError:
     msvcrt = None  # type: ignore[assignment]
+
+_CLOCK_TICK = time.get_clock_info("monotonic").resolution  # what loop.time() uses
 
 log = logging.getLogger(__name__)
 
@@ -202,9 +205,11 @@ class TelegramSession:
         async with self._send_lock:
             loop = asyncio.get_running_loop()
             if self._last_send is not None:
-                wait = self._last_send + self.send_interval - loop.time()
-                if wait > 0:
-                    await asyncio.sleep(wait)
+                ready = self._last_send + self.send_interval
+                # asyncio may wake a sleeper up to one clock tick early (about 16 ms on Windows with
+                # Python 3.11), so check again, and add a tick so the re-check doesn't spin.
+                while (wait := ready - loop.time()) > 0:
+                    await asyncio.sleep(wait + _CLOCK_TICK)
             self._last_send = loop.time()
 
     async def send_text(self, chat: Chat, text: str) -> Any:

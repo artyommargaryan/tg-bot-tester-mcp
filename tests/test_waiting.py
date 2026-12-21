@@ -2,6 +2,7 @@ import asyncio
 import time
 
 from tests.factories import DEFAULT_DATE, make_message
+from tests.timing import CLOCK_TICK
 from tg_bot_tester_mcp.waiting import ReplyCollector
 
 QUIET = 0.05
@@ -50,7 +51,7 @@ async def test_silent_bot_times_out():
     res = await col.wait(1, 0.2)
     elapsed = time.monotonic() - start
     assert res.replies == [] and res.timed_out is True
-    assert 0.2 <= elapsed < 0.4
+    assert 0.2 - CLOCK_TICK <= elapsed < 0.4
 
 
 async def test_partial_then_timeout():
@@ -178,4 +179,4 @@ async def test_next_activity_returns_at_timeout():
     col = ReplyCollector(10, quiet=QUIET)
     start = time.monotonic()
     await col.next_activity(col.version, 0.1)
-    assert 0.1 <= time.monotonic() - start < 0.3
+    assert 0.1 - CLOCK_TICK <= time.monotonic() - start < 0.3
