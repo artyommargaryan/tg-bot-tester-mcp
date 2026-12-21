@@ -21,6 +21,7 @@ def make_message(
     edit_date=None,
     reply_to: int | None = None,
     date: datetime = DEFAULT_DATE,
+    rich_message=None,
 ) -> types.Message:
     return types.Message(
         id=id,
@@ -33,6 +34,7 @@ def make_message(
         media=media,
         edit_date=edit_date,
         reply_to=types.MessageReplyHeader(reply_to_msg_id=reply_to) if reply_to else None,
+        rich_message=rich_message,
     )
 
 
@@ -70,3 +72,12 @@ def document_media(file_name: str, mime_type: str, size: int, extra_attributes=(
         size=size, dc_id=2, attributes=[types.DocumentAttributeFilename(file_name), *extra_attributes],
     )
     return types.MessageMediaDocument(document=doc)
+
+
+def plain(text: str) -> types.TextPlain:
+    return types.TextPlain(text)
+
+
+def rich(*blocks) -> types.RichMessage:
+    """A Bot API rich message (sendRichMessage) as a user client receives it: page blocks."""
+    return types.RichMessage(blocks=list(blocks), photos=[], documents=[])
