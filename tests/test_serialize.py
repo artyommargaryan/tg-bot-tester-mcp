@@ -115,3 +115,50 @@ def test_service_message_marked():
     )
     out = serialize_message(msg)
     assert out["service"] == "pin_message" and out["text"] == "" and out["from_bot"] is True
+
+
+def test_rich_message_blocks_flattened_to_plain_text():
+    from tests.factories import plain, rich
+
+    msg = make_message(5, "", rich_message=rich(
+        types.PageBlockHeading1(plain("Your searches")),
+        types.PageBlockParagraph(types.TextConcat([types.TextBold(plain("2")), plain(" of 22 categories on")])),
+        types.PageBlockBlockquote(plain("Alerts are paused"), types.TextEmpty()),
+        types.PageBlockTable(plain("Plan"), [
+            types.PageTableRow([types.PageTableCell(text=plain("Days")), types.PageTableCell(text=plain("30"))]),
+            types.PageTableRow([types.PageTableCell(text=plain("Price")), types.PageTableCell()]),
+        ]),
+        types.PageBlockList([
+            types.PageListItemText(plain("Yerevan")),
+            types.PageListItemBlocks([types.PageBlockParagraph(plain("Kentron"))]),
+        ]),
+        types.PageBlockOrderedList([
+            types.PageListOrderedItemText(plain("First"), num="1"),
+            types.PageListOrderedItemText(plain("Second")),
+        ]),
+        types.PageBlockDivider(),
+        types.PageBlockParagraph(types.TextConcat([types.TextCustomEmoji(document_id=1, alt="🏠"), plain(" Home")])),
+    ))
+    out = serialize_message(msg)
+    assert out["rich"] is True
+    assert out["text"] == (
+        "Your searches\n2 of 22 categories on\nAlerts are paused\nPlan\nDays | 30\nPrice |\n"
+        "- Yerevan\n- Kentron\n1. First\n2. Second\n🏠 Home"
+    )
+
+
+def test_rich_message_nested_blocks_captions_and_buttons():
+    from tests.factories import plain, rich
+
+    msg = make_message(6, "", rich_message=rich(
+        types.PageBlockDetails([types.PageBlockParagraph(plain("Hidden part"))], plain("More")),
+        types.PageBlockBlockquoteBlocks([types.PageBlockParagraph(plain("Quoted"))], plain("— admin")),
+        types.PageBlockPhoto(photo_id=1, caption=types.PageCaption(plain("Front view"), types.TextEmpty())),
+        types.PageBlockButtonRow([types.PageButton(plain("Open"), types.InlineButtonTypeUrl("https://example.com"))]),
+        types.PageBlockUnsupported(),
+    ))
+    assert serialize_message(msg)["text"] == "More\nHidden part\nQuoted\n— admin\nFront view\n[Open]"
+
+
+def test_plain_message_has_no_rich_key():
+    assert "rich" not in serialize_message(make_message(7, "hi"))

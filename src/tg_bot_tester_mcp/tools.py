@@ -18,7 +18,7 @@ from .buttons import find_button, latest_with_buttons
 from .client import HISTORY_SWEEP_LIMIT, Chat, TelegramSession, not_logged_in
 from .errors import ToolFailure
 from .guards import check_range, clamp_timeout, resolve_upload_path
-from .serialize import button_rows, button_type, serialize_message
+from .serialize import button_rows, button_type, plain_text, serialize_message
 from .waiting import Collected
 
 log = logging.getLogger(__name__)
@@ -267,7 +267,7 @@ def check_reply(
     msg: Any, contains: str | None, regex: str | None, has_buttons: bool | None
 ) -> tuple[bool, str]:
     """Check a bot message's plain text (no Markdown) and buttons against the conditions."""
-    text = getattr(msg, "message", None) or ""
+    text = plain_text(msg)
     failed: list[str] = []
     if contains is not None and contains not in text:
         failed.append(f"text does not contain {contains!r}")
@@ -365,7 +365,18 @@ async def get_bot_info(tg: TelegramSession, bot: str) -> dict[str, Any]:
         "commands": [{"command": c.command, "description": c.description} for c in (info.commands or [])]
         if info
         else [],
+        "menu_button": _menu_button(info),
     }
+
+
+def _menu_button(info: Any) -> dict[str, Any] | None:
+    """The button next to the chat's text field: a Mini App, the command list, or none."""
+    button = getattr(info, "menu_button", None) if info else None
+    if isinstance(button, types.BotMenuButton):
+        return {"type": "web_app", "text": button.text, "url": button.url}
+    if isinstance(button, types.BotMenuButtonCommands):
+        return {"type": "commands"}
+    return None
 
 
 async def reset_chat(tg: TelegramSession, bot: str, send_start: bool = True) -> dict[str, Any]:

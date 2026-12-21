@@ -21,7 +21,11 @@ Test Telegram bots end to end as a real Telegram user (an unofficial client of t
 Only bots listed in TG_ALLOWED_BOTS can be reached. A typical loop: reset_chat to start clean, then
 send_message / click_button / send_file to walk a flow (each waits for the bot's reply by default),
 and assert_reply to check each step. Every result is JSON; failures are {"error": {"code", "message"}}.
-Button row/col are 0-based. A timeout is a normal result (timed_out: true), not an error."""
+Button row/col are 0-based. A timeout is a normal result (timed_out: true), not an error.
+Message text keeps formatting as Markdown (**bold**, __italic__); assert_reply's contains and regex
+check the text without those markers. Rich messages (the Bot API's sendRichMessage) come back with
+"rich": true and their blocks flattened to plain text: one line per block, table cells joined by
+" | ", list items as "- item"."""
 
 mcp = MCPServer(SERVER_NAME, title=SERVER_TITLE, version=__version__, instructions=INSTRUCTIONS)
 
@@ -139,14 +143,20 @@ async def assert_reply(
 
 @mcp.tool()
 async def get_bot_info(bot: str) -> dict[str, Any]:
-    """The bot's profile: id, username, name, about, description and registered commands."""
+    """The bot's profile: id, username, name, about, description, registered commands, and
+    menu_button (the button next to the text field: {type: web_app, text, url}, {type: commands}
+    or null)."""
     return await _run(lambda tg: tools.get_bot_info(tg, bot))
 
 
 @mcp.tool()
 async def reset_chat(bot: str, send_start: bool = True) -> dict[str, Any]:
-    """Clear the chat with the bot on the test user's side only, then (by default) send /start and
-    return its replies. Returns deleted_count, sent_id, replies[], timed_out."""
+    """Delete the entire chat history with the bot on the test account's side, then (by default)
+    send /start and return its replies. Returns deleted_count, sent_id, replies[], timed_out.
+
+    This deletes every message in that chat, not only the ones from testing; the bot's copy is
+    kept. If the test account is someone's real account, its real history with the bot (such as
+    admin alerts) is lost. Ask before using it on a real account."""
     return await _run(lambda tg: tools.reset_chat(tg, bot, send_start))
 
 
