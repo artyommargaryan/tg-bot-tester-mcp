@@ -10,7 +10,9 @@ First release of the Unofficial Telegram Bot Tester.
 
 ### Added
 
-- MCP server over stdio, run with `uvx tg-bot-tester-mcp`.
+- MCP server over stdio, run with
+  `uvx --from git+https://github.com/artyommargaryan/tg-bot-tester-mcp@v0.1.0 tg-bot-tester-mcp`
+  (see the README for the settings file, login and `claude mcp add`).
 - `tg-bot-tester-mcp login`: one-time interactive login that saves an owner-only session file in
   the user's config folder.
 - Tools: `send_message`, `click_button`, `send_file`, `get_messages`, `wait_for_reply`,
