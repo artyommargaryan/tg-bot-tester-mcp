@@ -11,7 +11,7 @@ Telegram bot end to end, acting as a real Telegram user.
 ## What it does
 
 Telegram doesn't let one bot message another, so this server logs in as a **user account**
-through Telegram's user API (MTProto, via [Telethon](https://github.com/LonamiWebs/Telethon)). Your
+through Telegram's user API (MTProto, via [Telethon](https://codeberg.org/Lonami/Telethon)). Your
 agent calls its tools to message your bot, press its buttons, upload files, read the replies, and
 check that the bot behaves correctly:
 
@@ -48,7 +48,8 @@ Read this before you log in.
 
 ## Setup
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and git. uv installs the
+   tester straight from this repository, at a release tag such as `v0.1.0`.
 2. Get your **own** API ID and API hash: log in at [my.telegram.org](https://my.telegram.org), open
    *API development tools*, and create an app. None ship with this package.
 3. Put your settings in a file only you can read (next section).
@@ -82,7 +83,8 @@ out of your shell history and out of Claude Code's config. All settings are list
 ## Log in (once)
 
 ```bash
-uvx --env-file ~/.config/tg-bot-tester-mcp/.env tg-bot-tester-mcp login
+uvx --env-file ~/.config/tg-bot-tester-mcp/.env \
+  --from git+https://github.com/artyommargaryan/tg-bot-tester-mcp@v0.1.0 tg-bot-tester-mcp login
 ```
 
 It asks for the phone number of your spare account, the code Telegram sends to it, and the
@@ -100,12 +102,17 @@ Run this in your bot's project folder:
 
 ```bash
 claude mcp add tg-bot-tester-mcp -- \
-  uvx --env-file ~/.config/tg-bot-tester-mcp/.env tg-bot-tester-mcp
+  uvx --env-file ~/.config/tg-bot-tester-mcp/.env \
+  --from git+https://github.com/artyommargaryan/tg-bot-tester-mcp@v0.1.0 tg-bot-tester-mcp
 ```
 
 That makes the server available to Claude sessions started in that folder. To make it available
 in every project, add `--scope user` after `claude mcp add`. Start a new Claude session and run
 `/mcp` to check that it's connected.
+
+The `@v0.1.0` at the end of the `--from` URL pins the version. To update, change it to a newer
+release tag (see [Tags](https://github.com/artyommargaryan/tg-bot-tester-mcp/tags)) and
+run `claude mcp add` again, after `claude mcp remove tg-bot-tester-mcp`.
 
 You can pass the settings with `-e` instead of a file, but then Claude Code stores them, API hash
 included, in its own config:
@@ -113,7 +120,7 @@ included, in its own config:
 ```bash
 claude mcp add tg-bot-tester-mcp \
   -e TG_API_ID=123456 -e TG_API_HASH=your_api_hash -e TG_ALLOWED_BOTS=@my_test_bot \
-  -- uvx tg-bot-tester-mcp
+  -- uvx --from git+https://github.com/artyommargaryan/tg-bot-tester-mcp@v0.1.0 tg-bot-tester-mcp
 ```
 
 Claude Code starts the server in your bot's project folder, so that folder is the working
