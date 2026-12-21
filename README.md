@@ -48,8 +48,8 @@ Read this before you log in.
 
 ## Setup
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and git. The tester isn't on
-   PyPI: uv installs it straight from this repository, at a release tag such as `v0.1.0`.
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and git. uv installs the
+   tester straight from this repository, at a release tag such as `v0.1.0`.
 2. Get your **own** API ID and API hash: log in at [my.telegram.org](https://my.telegram.org), open
    *API development tools*, and create an app. None ship with this package.
 3. Put your settings in a file only you can read (next section).
