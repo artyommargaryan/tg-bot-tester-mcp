@@ -24,7 +24,7 @@ and assert_reply to check each step. Every result is JSON; failures are {"error"
 Button row/col are 0-based. A timeout is a normal result (timed_out: true), not an error.
 Message text keeps formatting as Markdown (**bold**, __italic__); assert_reply's contains and regex
 check the text without those markers. Rich messages (the Bot API's sendRichMessage) come back with
-"rich": true and their blocks flattened to plain text: one line per block, table cells joined by
+"rich": true (other messages have no rich key) and their blocks flattened to plain text: one line per block, table cells joined by
 " | ", list items as "- item"."""
 
 mcp = MCPServer(SERVER_NAME, title=SERVER_TITLE, version=__version__, instructions=INSTRUCTIONS)
