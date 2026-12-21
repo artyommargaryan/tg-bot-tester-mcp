@@ -51,13 +51,38 @@ Read this before you log in.
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 2. Get your **own** API ID and API hash: log in at [my.telegram.org](https://my.telegram.org), open
    *API development tools*, and create an app. None ship with this package.
-3. Log in once (next section).
-4. Register the server with Claude Code (the section after that).
+3. Put your settings in a file only you can read (next section).
+4. Log in once.
+5. Register the server with Claude Code.
+
+## Settings file
+
+Create the folder, then create `~/.config/tg-bot-tester-mcp/.env` in it with your editor:
+
+```bash
+mkdir -p -m 700 ~/.config/tg-bot-tester-mcp
+```
+
+```
+TG_API_ID=123456
+TG_API_HASH=your_api_hash
+TG_ALLOWED_BOTS=@my_test_bot
+```
+
+Then make it readable only by you:
+
+```bash
+chmod 600 ~/.config/tg-bot-tester-mcp/.env
+```
+
+The login and the server both read it through uv's `--env-file` option. This keeps the API hash
+out of your shell history and out of Claude Code's config. All settings are listed under
+[Configuration](#configuration).
 
 ## Log in (once)
 
 ```bash
-TG_API_ID=123456 TG_API_HASH=your_api_hash uvx tg-bot-tester-mcp login
+uvx --env-file ~/.config/tg-bot-tester-mcp/.env tg-bot-tester-mcp login
 ```
 
 It asks for the phone number of your spare account, the code Telegram sends to it, and the
@@ -65,11 +90,25 @@ two-step verification password if the account has one. It then saves the session
 server reuses that file and never asks for codes. If the session expires or is revoked, every tool
 returns `not_logged_in`; run the login again.
 
-**Telegram's test servers:** add `TG_TEST_DC=true` (to the login and to the server). Test accounts
-use phone numbers of the form `99966XYYYY` (here X is the data-center number, `2`, and YYYY are any
-digits). The login code is that DC number repeated five times: `22222`.
+**Telegram's test servers:** add `TG_TEST_DC=true` to the settings file. Test accounts use phone
+numbers of the form `99966XYYYY` (here X is the data-center number, `2`, and YYYY are any digits).
+The login code is that DC number repeated five times: `22222`.
 
 ## Register with Claude Code
+
+Run this in your bot's project folder:
+
+```bash
+claude mcp add tg-bot-tester-mcp -- \
+  uvx --env-file ~/.config/tg-bot-tester-mcp/.env tg-bot-tester-mcp
+```
+
+That makes the server available to Claude sessions started in that folder. To make it available
+in every project, add `--scope user` after `claude mcp add`. Start a new Claude session and run
+`/mcp` to check that it's connected.
+
+You can pass the settings with `-e` instead of a file, but then Claude Code stores them, API hash
+included, in its own config:
 
 ```bash
 claude mcp add tg-bot-tester-mcp \
@@ -79,10 +118,9 @@ claude mcp add tg-bot-tester-mcp \
 
 Claude Code starts the server in your bot's project folder, so that folder is the working
 directory. `send_file` can upload files from there, unless the working directory is your home
-folder or `/`. To allow other folders, such as shared fixtures, add them with
-`-e TG_UPLOAD_DIRS=/path/to/fixtures`.
+folder or `/`. To allow other folders, such as shared fixtures, add them to `TG_UPLOAD_DIRS`.
 
-Then add this to your bot project's `CLAUDE.md`:
+Then add this to your bot project's `CLAUDE.md`. It assumes the tester uses a spare test account:
 
 ```markdown
 After changing bot behavior, test it through the tg-bot-tester-mcp MCP server:
@@ -90,10 +128,14 @@ reset_chat, run the affected flow, and assert on the replies.
 Turn each working flow into a test in tests/e2e/.
 ```
 
+If the tester is logged in with a real account, leave out `reset_chat`: it deletes that
+account's whole chat with the bot.
+
 ## Configuration
 
-Settings come from environment variables. A `.env` file in the working directory is also read,
-but only its `TG_*` keys, and real environment variables win.
+Settings come from environment variables. With `--env-file <file>`, `uvx` and `uv run` load
+them from a file, as in [Settings file](#settings-file). A `.env` file in the working directory is
+also read, but only its `TG_*` keys, and real environment variables win.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -115,7 +157,7 @@ arrived and 1.5 s have passed with nothing new, or at the timeout. A timeout is 
 | Tool | What it does |
 | --- | --- |
 | `send_message(bot, text, wait=true, timeout?, expect_count=1)` | Sends text (commands like `/start` too); returns `sent_id`, `replies[]`, `timed_out`. |
-| `click_button(bot, label` or `row`+`col, message_id?, wait=true, timeout?)` | Presses a button on `message_id`, or on the bot's latest message with buttons. `row` and `col` are 0-based. Callback buttons report the toast or alert in `callback_answer`, and return new `replies[]` and `edited[]` messages. Reply-keyboard buttons send their label and report replies and edits too. URL and web-app buttons return the URL without opening it. Contact and location buttons are refused. |
+| `click_button(bot, label` or `row`+`col, message_id?, wait=true, timeout?)` | Presses a button on `message_id`, or on the bot's latest message with buttons. `row` and `col` are 0-based. Callback buttons report the toast or alert in `callback_answer`, and return new `replies[]` and `edited[]` messages. Reply-keyboard buttons send their label and report replies and edits too. URL and web-app buttons return the URL without opening it. Switch-inline buttons return their query without pressing it. Contact and location buttons, and callback buttons that need the account's two-step password, are refused (`button_not_supported`). |
 | `send_file(bot, path, caption?, as_photo=false, wait=true, timeout?)` | Uploads a file from an allowed folder. |
 | `get_messages(bot, limit=10, after_id?)` | Reads the chat, oldest first, both sides of the chat. |
 | `wait_for_reply(bot, after_id, timeout?, expect_count=1)` | Returns bot messages newer than `after_id`, including ones that already arrived. |
@@ -142,8 +184,8 @@ Each message comes back in one shape:
 Text keeps Telegram's formatting as Markdown and is cut at 4,000 characters (`"truncated": true`).
 `assert_reply`'s `contains` and `regex` check the text without the Markdown markers. Rich messages,
 sent with the Bot API's `sendRichMessage`, carry `"rich": true` (other messages have no `rich` key),
-and their blocks are flattened to
-plain text: one line per block, table cells joined by ` | `, list items as `- item`.
+and their blocks are flattened to plain text: one line per block, table cells joined by ` | `, and
+list items as `- item` or `1. item`.
 Service messages, such as "pinned a message", carry a `"service"` field (e.g. `"pin_message"`) and
 never count as replies.
 
