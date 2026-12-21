@@ -28,6 +28,8 @@ First release of the Unofficial Telegram Bot Tester.
   or the timeout ends, so placeholders edited into the answer later still pass.
 - A lock file per session: a second process using the same session file gets `session_in_use`.
 - Service messages (pins and the like) are marked and never count as replies.
+- Rich messages (the Bot API's `sendRichMessage`) are flattened to plain text and marked `"rich": true`.
+- `get_bot_info` reports the bot's menu button, such as a Mini App.
 - Support for Telegram's test servers (`TG_TEST_DC=true`).
 - `server.json` for the MCP Registry.
 
