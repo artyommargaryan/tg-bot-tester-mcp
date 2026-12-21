@@ -98,14 +98,41 @@ async def test_chat_holds_the_bot_lock(tg):
     assert not tg.lock("demo_bot").locked()
 
 
+def _record_send_times(fake, loop) -> list[float]:
+    times: list[float] = []
+    send = fake.send_message
+
+    async def timed(*args, **kwargs):
+        times.append(loop.time())
+        return await send(*args, **kwargs)
+
+    fake.send_message = timed
+    return times
+
+
 async def test_sends_are_spaced(cfg, fake):
     tg = TelegramSession(cfg, client_factory=lambda c: fake, send_interval=0.1)
-    loop = asyncio.get_running_loop()
+    times = _record_send_times(fake, asyncio.get_running_loop())
     async with tg.chat("@demo_bot") as chat:
         await tg.send_text(chat, "one")
-        first = loop.time()
         await tg.send_text(chat, "two")
-        assert loop.time() - first >= 0.1
+    assert times[1] - times[0] >= 0.1
+
+
+async def test_sends_stay_spaced_when_sleep_wakes_early(cfg, fake, monkeypatch):
+    # asyncio may wake a sleeper up to one clock tick early: about 16 ms on Windows with Python 3.11.
+    real_sleep = asyncio.sleep
+
+    async def early_sleep(delay, *args, **kwargs):
+        await real_sleep(delay * 0.8, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "sleep", early_sleep)
+    tg = TelegramSession(cfg, client_factory=lambda c: fake, send_interval=0.1)
+    times = _record_send_times(fake, asyncio.get_running_loop())
+    async with tg.chat("@demo_bot") as chat:
+        await tg.send_text(chat, "one")
+        await tg.send_text(chat, "two")
+    assert times[1] - times[0] >= 0.1
 
 
 async def test_sent_text_is_plain(tg, fake):
