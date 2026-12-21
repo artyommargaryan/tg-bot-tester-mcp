@@ -5,6 +5,7 @@ import pytest
 from telethon.tl import functions, types
 
 from tests.factories import DEFAULT_DATE, callback, inline_markup, make_message
+from tests.timing import CLOCK_TICK
 from tg_bot_tester_mcp import tools
 from tg_bot_tester_mcp.errors import ToolFailure
 from tg_bot_tester_mcp.tools import check_reply
@@ -176,7 +177,7 @@ async def test_assert_reply_reports_latest_text_after_timeout(tg, fake):
     start = time.monotonic()
     res = await tools.assert_reply(tg, "@demo_bot", contains="42", after_id=sent.id, timeout=0.3)
     assert res["passed"] is False and "Loading" in res["reason"]
-    assert time.monotonic() - start >= 0.3
+    assert time.monotonic() - start >= 0.3 - CLOCK_TICK
 
 
 async def test_assert_reply_invalid_regex_fails_fast(tg, fake):
